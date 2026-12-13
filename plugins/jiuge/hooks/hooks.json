@@ -1,0 +1,28 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node -e \"require((process.env.PLUGIN_ROOT || process.env.CLAUDE_PLUGIN_ROOT) + '/hooks/run.cjs')\"",
+            "timeout": 10,
+            "statusMessage": "九哥正在读取项目交接"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node -e \"require((process.env.PLUGIN_ROOT || process.env.CLAUDE_PLUGIN_ROOT) + '/hooks/run.cjs')\"",
+            "timeout": 10,
+            "statusMessage": "九哥正在核对验收记录"
+          }
+        ]
+      }
+    ]
+  }
+}

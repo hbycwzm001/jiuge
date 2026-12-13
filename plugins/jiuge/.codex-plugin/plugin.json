@@ -1,0 +1,14 @@
+{
+  "name": "jiuge",
+  "version": "0.1.1",
+  "description": "九哥帮你从一句想法启动项目，接手已有代码，保存进度，检查测试证据。",
+  "skills": "./skills/",
+  "hooks": "./hooks/hooks.json",
+  "interface": {
+    "displayName": "九哥",
+    "shortDescription": "接手项目、恢复进度、核对验收证据",
+    "longDescription": "在项目内维护独立的目标、决策、任务和后续步骤。核对代码与本地测试记录，区分已实现、已验证和待验收。",
+    "category": "Productivity",
+    "defaultPrompt": ["九哥，接手这个项目。", "九哥，继续上次的开发。", "九哥，检查验收证据。"]
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "name": "jiuge-local",
+  "owner": { "name": "hbycwzm001" },
+  "plugins": [
+    {
+      "name": "jiuge",
+      "source": "./plugins/jiuge",
+      "description": "九哥项目管家，保存交接、恢复项目、核对验收证据。"
+    }
+  ]
+}

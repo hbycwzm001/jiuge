@@ -1,0 +1,14 @@
+{
+  "name": "jiuge-workspace",
+  "version": "0.1.1",
+  "license": "MIT",
+  "private": true,
+  "description": "九哥项目管家开发与验证",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "test": "node --test tests/*.test.cjs",
+    "jiuge": "node plugins/jiuge/skills/jiuge/scripts/jiuge.cjs",
+    "test:install": "node tools/install-test.cjs",
+    "test:git": "node tools/install-test.cjs --git"
+  }
+}

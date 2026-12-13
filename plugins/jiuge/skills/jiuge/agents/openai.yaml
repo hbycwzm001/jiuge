@@ -1,0 +1,4 @@
+interface:
+  display_name: "九哥"
+  short_description: "从新产品想法到旧项目接手，持续记录研发进度并核对验收证据"
+  default_prompt: "请用 $jiuge 接手当前项目，核实开发状态并指出下一步。"

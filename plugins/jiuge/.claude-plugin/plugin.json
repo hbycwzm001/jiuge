@@ -1,0 +1,8 @@
+{
+  "name": "jiuge",
+  "version": "0.1.1",
+  "description": "九哥项目管家，保存交接、恢复项目、核对验收证据。",
+  "author": { "name": "hbycwzm001" },
+  "repository": "https://github.com/hbycwzm001/jiuge",
+  "license": "MIT"
+}
