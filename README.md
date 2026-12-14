@@ -1,3 +1,14 @@
+> **Jiuge — an AI project steward for coding agents.**
+>
+> Jiuge gives Codex and Claude Code a shared, persistent project memory: goals, decisions, pause reasons and the next step are saved in the workspace, so a new session can pick up exactly where the last one stopped. It also verifies that test evidence still matches the current code — when the code changes, stale passing results are invalidated automatically, and a failed test blocks technical sign-off.
+>
+> - Works as a Codex plugin, a Claude Code plugin, or a standalone skill
+> - Local-first: no model calls, no cloud service, records stay in your workspace
+> - Ships with a test suite and a no-install demo (`node tools/demo.cjs`)
+> - MIT licensed, actively maintained
+>
+> Install (Codex): `codex plugin marketplace add https://github.com/hbycwzm001/jiuge.git` then `codex plugin add jiuge@jiuge-local`. Full guide in Chinese below; English docs are on the roadmap.
+
 # 九哥 · AI 项目管家
 
 **0.1.1 开源预览版** · [MIT](LICENSE) · [官方仓库](https://github.com/hbycwzm001/jiuge)
