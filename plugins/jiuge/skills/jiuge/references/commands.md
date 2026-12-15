@@ -1,8 +1,10 @@
-# 九哥工具用法
+# Giuge 工具用法
 
 这里以 J 表示 node "<本技能绝对路径>/scripts/jiuge.cjs"。从工作区根目录运行，路径有空格时保留双引号。Node.js 20 以上，无需安装依赖。
 
 ## 读取与建档
+
+默认口令开工和交接分别对应 `J start`、`J handoff`。只有交接显式指定 --sync、已核实的 --private 目标和 --confirm 摘要才会推送独立分支。可选的 `J release` 默认关闭。详见[操作流程](workflow.md)。
 
 - J status 只读。返回项目目标、任务、最近记录、下一步、Git 状态及本机凭据。未建档会提示。压缩的启动摘要只用于指路，早期决策在 .jiuge/state.json 的 history 中。
 - J init --name "项目名" --goal "第一位用户要做什么" --next "第一步"。不要在已有 .jiuge 上重复初始化。保留原有源码、文档、权限和 Git 改动。

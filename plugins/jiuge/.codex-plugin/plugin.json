@@ -1,14 +1,22 @@
 {
   "name": "jiuge",
-  "version": "0.1.1",
-  "description": "九哥帮你从一句想法启动项目，接手已有代码，保存进度，检查测试证据。",
+  "version": "0.2.0",
+  "description": "Giuge 帮你记住上次做到哪，换个聊天也能接着做。遇到问题，用平常的话告诉你怎么办。",
   "skills": "./skills/",
   "hooks": "./hooks/hooks.json",
   "interface": {
-    "displayName": "九哥",
-    "shortDescription": "接手项目、恢复进度、核对验收证据",
-    "longDescription": "在项目内维护独立的目标、决策、任务和后续步骤。核对代码与本地测试记录，区分已实现、已验证和待验收。",
+    "displayName": "Giuge",
+    "shortDescription": "记住项目进度，换个聊天接着做",
+    "longDescription": "说“开工”，Giuge 帮你找上次做到哪了。说“交接”，把没做完的事也记下来。换台电脑能不能接着做，它会查清楚再告诉你。保存记录需要助手能读写项目文件并运行 Node.js。",
     "category": "Productivity",
-    "defaultPrompt": ["九哥，接手这个项目。", "九哥，继续上次的开发。", "九哥，检查验收证据。"]
+    "defaultPrompt": [
+      "Giuge，开工。上次做到哪了？",
+      "帮我看看，换台电脑能接着做吗？",
+      "这份能用了吗？还有什么没试过？"
+    ],
+    "developerName": "hbycwzm001",
+    "websiteURL": "https://github.com/hbycwzm001/jiuge",
+    "logo": "./skills/jiuge/assets/giuge.png",
+    "composerIcon": "./skills/jiuge/assets/giuge.png"
   }
 }

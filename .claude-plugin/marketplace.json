@@ -1,11 +1,13 @@
 {
   "name": "jiuge-local",
-  "owner": { "name": "hbycwzm001" },
+  "owner": {
+    "name": "hbycwzm001"
+  },
   "plugins": [
     {
       "name": "jiuge",
       "source": "./plugins/jiuge",
-      "description": "九哥项目管家，保存交接、恢复项目、核对验收证据。"
+      "description": "Giuge 帮你记住上次做到哪，换个聊天也能接着做。遇到问题，用平常的话告诉你怎么办。"
     }
   ]
 }

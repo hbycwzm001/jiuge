@@ -1,8 +1,10 @@
 {
   "name": "jiuge",
-  "version": "0.1.1",
-  "description": "九哥项目管家，保存交接、恢复项目、核对验收证据。",
-  "author": { "name": "hbycwzm001" },
+  "version": "0.2.0",
+  "description": "Giuge 帮你记住上次做到哪，换个聊天也能接着做。遇到问题，用平常的话告诉你怎么办。",
+  "author": {
+    "name": "hbycwzm001"
+  },
   "repository": "https://github.com/hbycwzm001/jiuge",
   "license": "MIT"
 }

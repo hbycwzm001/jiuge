@@ -1,4 +1,6 @@
 interface:
-  display_name: "九哥"
-  short_description: "从新产品想法到旧项目接手，持续记录研发进度并核对验收证据"
-  default_prompt: "请用 $jiuge 接手当前项目，核实开发状态并指出下一步。"
+  display_name: "Giuge"
+  icon_small: "./assets/giuge.png"
+  icon_large: "./assets/giuge.png"
+  short_description: "记住上次做到哪，换台电脑也能接着做"
+  default_prompt: "请用 $jiuge 开工。用平时聊天的说法告诉我，上次做到哪了，接下来做什么？"

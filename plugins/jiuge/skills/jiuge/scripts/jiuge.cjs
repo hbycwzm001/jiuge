@@ -5,21 +5,27 @@ const {randomUUID} = require('node:crypto');
 const {spawnSync} = require('node:child_process');
 const ws = require('./workspace.cjs');
 const now = () => new Date().toISOString();
-const [, , op='status', ...args] = process.argv;
+const [, , input='status', ...args] = process.argv;
+const op=new Map([['开工','start'],['交接','handoff'],['发布','release']]).get(input) || input;
 const separator = args.indexOf('--');
 const opts = separator===-1 ? args : args.slice(0,separator);
 const cmd = separator===-1 ? [] : args.slice(separator+1);
 const fields = {
+  start:['remote'], handoff:['exclude','confirm','check','remote','sync','private'], 'release-mode':['set'], release:[],
   init:['name','goal','next'], status:[], gate:[], task:['title','accept','checks','scope','next'],
   save:['done','next','decision','issue'], bind:['check'], verify:['check'], finish:['next'],
   pause:['issue','next'], resume:['next'], cancel:['issue','next']
 };
 function parse() {
   if(!Object.hasOwn(fields,op)) throw Error('可用命令 '+Object.keys(fields).join('、'));
-  if(!['verify','bind'].includes(op) && separator!==-1) throw Error('只有 bind 和 verify 接受测试命令');
+  if(!['verify','bind','release'].includes(op) && separator!==-1) throw Error('该命令不接受 -- 参数列表');
+  if(op==='release' && separator!==-1 && !cmd.length) throw Error('请列出要导出的文件');
   const out = new Map();
   for(let i=0;i<opts.length;i+=2) {
     const key=opts[i].slice(2), value=opts[i+1]?.trim();
+    if(value && ['remote','private','exclude'].includes(key) &&
+       (opts[i+1]!==value || (key==='exclude' && value.split(',').some(p=>!p || p!==p.trim()))))
+      throw Error('仓库地址或排除路径包含首尾空白或空项，请精确核对');
     if(!opts[i].startsWith('--') || !fields[op].includes(key) || out.has(key) || !value || value.startsWith('--') || value.length>600)
       throw Error('请检查参数 '+opts[i]+'，每个参数需要 1 至 600 字');
     out.set(key,value);
@@ -42,12 +48,13 @@ function runCheck(root,t,check) {
   if(!before.count) throw Error('项目还没有可核对的文件');
   const old=ws.proof(root);
   const binding=ws.binding(t);
-  const results = old?.task===t.id && old.binding===binding && old.digest===before.digest ? old.results.filter(r=>r.name!==check) : [];
+  const results = old?.task===t.id && old.binding===binding && ws.sameLocalFiles(old,before) ? old.results.filter(r=>r.name!==check) : [];
   const item={name:check,program:path.basename(cmd[0]),commandHash,kind:nodeTests?'node-test':'command',started:now(),status:'running'};
-  const report={task:t.id,binding,digest:before.digest,files:before.count,results:[...results,item]};
+  const report={task:t.id,binding,digest:before.digest,localModes:before.localModes,files:before.count,results:[...results,item]};
   // Invalidate an earlier pass before the subprocess can fail or be interrupted.
   ws.writeProof(root,report);
-  const env={...process.env};
+  // Git-aware tests must inspect the same checkout and index as the proof.
+  const env=ws.gitEnvironment();
   delete env.NODE_TEST_CONTEXT;
   if(informational() || (expected && expected!==commandHash)) {
     item.status='rejected';
@@ -59,7 +66,7 @@ function runCheck(root,t,check) {
   }
   const args=cmd.slice(1);
   if(nodeTests) {
-    if(args.some(a=>a.startsWith('--test-reporter'))) throw Error('九哥验证 Node 测试需使用内置 TAP 报告，请去掉自定义报告参数');
+    if(args.some(a=>a.startsWith('--test-reporter'))) throw Error('Giuge 验证 Node 测试需使用内置 TAP 报告，请去掉自定义报告参数');
     args.splice(args.indexOf('--test')+1,0,'--test-reporter=tap');
   }
   const r=spawnSync(cmd[0],args,{cwd:root,env,stdio:nodeTests?['ignore','pipe','inherit']:['ignore','inherit','inherit'],
@@ -82,7 +89,7 @@ function runCheck(root,t,check) {
   item.exit=r.status;
   item.finished=now();
   const after=ws.snapshot(root,t.scope);
-  item.status=r.status!==0 || r.error ? 'failed' : before.digest!==after.digest ? 'changed' : item.incomplete ? 'incomplete' : 'pass';
+  item.status=r.status!==0 || r.error ? 'failed' : !ws.sameLocalFiles(before,after) ? 'changed' : item.incomplete ? 'incomplete' : 'pass';
   ws.writeProof(root,report);
   if(item.status!=='pass') {
     process.exitCode=1;
@@ -90,30 +97,46 @@ function runCheck(root,t,check) {
       item.status==='incomplete' ? (nodeTests?'Node 测试为空、缺少有效通过记录或有跳过项':'通用命令缺少预先绑定，仅作诊断。请审查后 bind 并重测') : '检查失败 '+(r.error?.code || r.signal || r.status));
   } else console.log('单项通过 '+check+' · '+before.digest.slice(0,12));
   const current=ws.gate(root,ws.state(root),after);
-  console.log((current.ok?'整体验证通过 · ':'尚不能结项 · ')+current.reason);
+  console.log(current.reason);
 }
 function main() {
   const get=parse();
   const cwd=fs.realpathSync(process.cwd());
   if(op==='init') {
     ws.init(cwd,get('name',path.basename(cwd)),get('goal'),get('next','确认第一个可演示的业务流程'));
-    console.log('已在当前项目建立 .jiuge/state.json，原文件保留。');
+    console.log('这个项目的进度以后会记在这里，原来的文件都留着。');
     return;
   }
   const root=ws.findRoot(cwd);
+  if(op==='start' || (root && ['handoff','release'].includes(op))) {
+    if(op!=='start' && cwd!==root) throw Error('请在项目根目录执行 '+root);
+    const workflow=require('./workflow.cjs');
+    const result=op==='start' ? workflow.start(root || cwd,root && ws.state(root),get('remote','')) :
+      ws.lock(root,()=>op==='handoff' ? workflow.handoff(root,get) : workflow.release(root,cmd));
+    console.log(JSON.stringify(result,null,2));
+    return;
+  }
   if(!root) {
-    if(op!=='status') throw Error('尚未接入九哥，请先核实项目并初始化');
-    console.log('尚未接入九哥 · '+ws.gitInfo(cwd)+' · 当前目录 '+cwd);
+    if(op!=='status') throw Error('尚未接入 Giuge，请先核实项目并初始化');
+    console.log('尚未接入 Giuge · '+ws.gitInfo(cwd)+' · 当前目录 '+cwd);
     return;
   }
   if(op==='status' || op==='gate') {
     const s=ws.state(root);
-    const gate=ws.gate(root,s);
     if(op==='status') {
-      const p=ws.proof(root);
+      // The project record is useful even when local verification
+      // cannot be inspected. Do not present unverified result details.
+      let gate,p;
+      try {
+        gate=ws.gate(root,s);
+        p=ws.proof(root);
+      } catch(error) {
+        gate={ok:false,reason:'未核实本机凭据：'+error.message};
+      }
       console.log(JSON.stringify({root,git:ws.gitInfo(root),...s,history:s.history.slice(-6),
         localChecks:s.task && p?.task===s.task.id ? p.results : [],gate},null,2));
     } else {
+      const gate=ws.gate(root,s);
       console.log(gate.reason);
       if(!gate.ok) process.exitCode=1;
     }
@@ -123,13 +146,20 @@ function main() {
   ws.lock(root,()=>{
     const s=ws.state(root), t=s.task;
     const event={at:now(),kind:op};
-    if(s.paused && !['resume','cancel','save','pause'].includes(op)) throw Error('项目已暂停，待用户明确恢复后用 resume 继续');
+    if(s.paused && !['resume','cancel','save','pause'].includes(op) && !(op==='release-mode' && get('set')==='off'))
+      throw Error('项目已暂停，待用户明确恢复后用 resume 继续');
+    if(op==='release-mode') {
+      const mode=get('set');
+      if(!['on','off'].includes(mode)) throw Error('发布选项仅接受 on 或 off');
+      event.releaseEnabled=s.releaseEnabled=mode==='on';
+    }
     if(op==='resume') {
       if(!s.paused) throw Error('项目未暂停');
       s.paused=null;
       s.next=get('next');
     }
     if(op==='bind') {
+      if(t?.finished) throw Error('任务已结项，变更验收条件请建立新任务');
       const check=get('check'), hash=checkCommand(t,check);
       if(informational()) throw Error('查询版本或帮助不能作为验收检查');
       t.commands??=[];
@@ -143,7 +173,7 @@ function main() {
       const checks=[...new Set(get('checks').split(',').map(c=>c.trim()))];
       if(checks.length>24 || checks.some(c=>!c || c.length>64)) throw Error('请列出 1 至 24 个检查名');
       s.task={id:randomUUID(),title:get('title'),accept:get('accept'),checks,scope,
-        outside:scope.length ? ws.snapshot(root,scope).outside : null,started:event.at};
+        outside:scope.length ? ws.snapshot(root,scope).outside : null,outsideVersion:2,started:event.at};
       s.next=get('next',s.task.title);
       event.title=s.task.title;
     }
@@ -171,6 +201,8 @@ function main() {
       t.finished=event.at;
       event.title=t.title;
       event.digest=ws.proof(root).digest;
+      event.digestVersion=2;
+      event.binding=ws.binding(t);
       event.checks=t.checks;
     }
     event.next=s.next;
@@ -178,7 +210,10 @@ function main() {
     s.history.push(event);
     s.updated=event.at;
     ws.writeState(root,s);
-    console.log(op==='finish' ? '技术检查已通过，已记录交接。业务验收另计。' : '已记录。下一步 '+s.next);
+    if(op==='finish') console.log('说好的检查都通过了，进度已保存在这台电脑上。');
+    else if(op==='pause') console.log('停下来了，进度已经记好。等你说继续再做。');
+    else if(op==='resume') console.log('可以接着做了。下一步是'+s.next);
+    else console.log('记下了。下一步是'+s.next);
   });
 }
-try { main(); } catch(error) { console.error('九哥 · '+error.message); process.exitCode=2; }
+try { main(); } catch(error) { console.error('Giuge · '+error.message); process.exitCode=2; }
