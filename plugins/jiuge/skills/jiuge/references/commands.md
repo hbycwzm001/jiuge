@@ -4,6 +4,8 @@
 
 ## 读取与建档
 
+新产品或重新设计时先看[产品流程](product.md)。新产品用 J init --product yes 加目标和下一步。已有项目先核对原档案，用 plan 接入。下文不带 --product 的建档仅用于不涉及新产品决策的维护任务。不能借旧命令绕过用户选择。
+
 默认口令开工和交接分别对应 `J start`、`J handoff`。只有交接显式指定 --sync、已核实的 --private 目标和 --confirm 摘要才会推送独立分支。可选的 `J release` 默认关闭。详见[操作流程](workflow.md)。
 
 - J status 只读。返回项目目标、任务、最近记录、下一步、Git 状态及本机凭据。未建档会提示。压缩的启动摘要只用于指路，早期决策在 .jiuge/state.json 的 history 中。

@@ -141,6 +141,14 @@ async function main() {
   assert.equal(require('../plugins/jiuge/.claude-plugin/plugin.json').version,version);
   console.log('Giuge 名称和图标与安装前一致');
   const tool=path.join(plugin,'skills/jiuge/scripts/jiuge.cjs');
+  const sample=path.join(tmp,'新产品');
+  fs.mkdirSync(sample);
+  const product=(...args)=>execute(process.execPath,[tool,...args],{cwd:sample});
+  product('init','--goal','挑礼物','--product','yes');
+  assert.throws(()=>product('task','--title','制作','--checks','demo','--accept','可选地区'),/方向/);
+  assert.match(fs.readFileSync(path.join(sample,'.jiuge','项目档案.md'),'utf8'),/挑礼物/);
+  assert.ok(fs.existsSync(path.join(plugin,'skills/jiuge/references/product.md')));
+  console.log('安装后可建档，方向没确认时不会进入制作');
   execute(process.execPath,[tool,'init','--goal','开发一款门店小程序','--next','明确验收样例']);
   execute(process.execPath,[tool,'task','--title','核对首版','--accept','样例','--checks','demo','--next','明确验收样例']);
   const config=JSON.parse(fs.readFileSync(path.join(plugin,'hooks/hooks.json'),'utf8'));

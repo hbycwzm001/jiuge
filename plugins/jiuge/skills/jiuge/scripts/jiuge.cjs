@@ -4,6 +4,7 @@ const path = require('node:path');
 const {randomUUID} = require('node:crypto');
 const {spawnSync} = require('node:child_process');
 const ws = require('./workspace.cjs');
+const product = require('./product.cjs');
 const now = () => new Date().toISOString();
 const [, , input='status', ...args] = process.argv;
 const op=new Map([['开工','start'],['交接','handoff'],['发布','release']]).get(input) || input;
@@ -11,8 +12,9 @@ const separator = args.indexOf('--');
 const opts = separator===-1 ? args : args.slice(0,separator);
 const cmd = separator===-1 ? [] : args.slice(separator+1);
 const fields = {
-  start:['remote'], handoff:['exclude','confirm','check','remote','sync','private'], 'release-mode':['set'], release:[],
-  init:['name','goal','next'], status:[], gate:[], task:['title','accept','checks','scope','next'],
+  ...product.fields,
+  start:['remote'], handoff:['exclude','confirm','check','remote','sync','private','draft'], 'release-mode':['set'], release:[],
+  init:['name','goal','next','product'], status:[], gate:[], task:['title','accept','checks','scope','next'],
   save:['done','next','decision','issue'], bind:['check'], verify:['check'], finish:['next'],
   pause:['issue','next'], resume:['next'], cancel:['issue','next']
 };
@@ -26,8 +28,9 @@ function parse() {
     if(value && ['remote','private','exclude'].includes(key) &&
        (opts[i+1]!==value || (key==='exclude' && value.split(',').some(p=>!p || p!==p.trim()))))
       throw Error('仓库地址或排除路径包含首尾空白或空项，请精确核对');
-    if(!opts[i].startsWith('--') || !fields[op].includes(key) || out.has(key) || !value || value.startsWith('--') || value.length>600)
-      throw Error('请检查参数 '+opts[i]+'，每个参数需要 1 至 600 字');
+    const limit=op==='preview' && ['assets','options'].includes(key)?12000:600;
+    if(!opts[i].startsWith('--') || !fields[op].includes(key) || out.has(key) || !value || value.startsWith('--') || value.length>limit)
+      throw Error('请检查参数 '+opts[i]+'，这个参数需要 1 至 '+limit+' 字');
     out.set(key,value);
   }
   return (key,def)=>{ if(out.has(key)) return out.get(key); if(def!==undefined) return def; throw Error('缺少 --'+key); };
@@ -53,6 +56,22 @@ function runCheck(root,t,check) {
   const report={task:t.id,binding,digest:before.digest,localModes:before.localModes,files:before.count,results:[...results,item]};
   // Invalidate an earlier pass before the subprocess can fail or be interrupted.
   ws.writeProof(root,report);
+  const verifyPreviews=()=>{
+    if(!t.productDigest) return;
+    try {
+      const s=ws.state(root);
+      if(s.product?.taskId!==t.id || ws.productBinding(s.product)!==t.productDigest)
+        throw Error('预览所属的方案或任务变了，请先核对');
+      product.checkPreviews(root,s.product);
+      item.productDigest=t.productDigest;
+    } catch(error) {
+      item.status='changed';
+      item.finished=now();
+      ws.writeProof(root,report);
+      throw error;
+    }
+  };
+  verifyPreviews();
   // Git-aware tests must inspect the same checkout and index as the proof.
   const env=ws.gitEnvironment();
   delete env.NODE_TEST_CONTEXT;
@@ -88,6 +107,7 @@ function runCheck(root,t,check) {
   } else if(!expected) item.incomplete=true;
   item.exit=r.status;
   item.finished=now();
+  verifyPreviews();
   const after=ws.snapshot(root,t.scope);
   item.status=r.status!==0 || r.error ? 'failed' : !ws.sameLocalFiles(before,after) ? 'changed' : item.incomplete ? 'incomplete' : 'pass';
   ws.writeProof(root,report);
@@ -103,7 +123,8 @@ function main() {
   const get=parse();
   const cwd=fs.realpathSync(process.cwd());
   if(op==='init') {
-    ws.init(cwd,get('name',path.basename(cwd)),get('goal'),get('next','确认第一个可演示的业务流程'));
+    if(get('product','yes')!=='yes') throw Error('请用 --product yes 开始产品方案');
+    ws.init(cwd,get('name',path.basename(cwd)),get('goal'),get('next','确认第一个可演示的业务流程'),get('product','')==='yes');
     console.log('这个项目的进度以后会记在这里，原来的文件都留着。');
     return;
   }
@@ -143,10 +164,16 @@ function main() {
     return;
   }
   if(cwd!==root) throw Error('请在项目根目录执行写入操作 '+root);
+  if(op==='preference') {
+    console.log(JSON.stringify(product.preference(root,get)));
+    return;
+  }
   ws.lock(root,()=>{
     const s=ws.state(root), t=s.task;
     const event={at:now(),kind:op};
-    if(s.paused && !['resume','cancel','save','pause'].includes(op) && !(op==='release-mode' && get('set')==='off'))
+    const protect=op==='pause' || (op==='release-mode' && get('set')==='off') ||
+      (op==='feedback' && get('result')==='changes');
+    if(s.paused && !protect && !['resume','cancel','save','archive'].includes(op))
       throw Error('项目已暂停，待用户明确恢复后用 resume 继续');
     if(op==='release-mode') {
       const mode=get('set');
@@ -176,6 +203,16 @@ function main() {
         outside:scope.length ? ws.snapshot(root,scope).outside : null,outsideVersion:2,started:event.at};
       s.next=get('next',s.task.title);
       event.title=s.task.title;
+      product.record(s,get,event,root);
+    }
+    if(Object.hasOwn(product.fields,op) && product.record(s,get,event,root)===false) {
+      console.log('和上次一样，原来的选择和确认都保留了。');
+      return;
+    }
+    if(op==='archive') {
+      product.persist(root,s);
+      console.log('项目档案已核对。');
+      return;
     }
     if(op==='verify') return runCheck(root,t,get('check'));
     if(op==='save' || op==='pause') {
@@ -200,16 +237,22 @@ function main() {
       s.next=get('next');
       t.finished=event.at;
       event.title=t.title;
-      event.digest=ws.proof(root).digest;
+      const proof=ws.proof(root);
+      event.digest=proof.digest;
+      if(s.product) {
+        event.localModes=proof.localModes;
+        event.platform=process.platform;
+      }
       event.digestVersion=2;
       event.binding=ws.binding(t);
       event.checks=t.checks;
     }
-    event.next=s.next;
+    if(!s.product || !protect || s.next!==s.history.at(-1)?.next) event.next=s.next;
     event.task??=s.task?.id;
     s.history.push(event);
     s.updated=event.at;
-    ws.writeState(root,s);
+    const warning=product.persist(root,s,protect);
+    if(warning) { console.log(warning);return; }
     if(op==='finish') console.log('说好的检查都通过了，进度已保存在这台电脑上。');
     else if(op==='pause') console.log('停下来了，进度已经记好。等你说继续再做。');
     else if(op==='resume') console.log('可以接着做了。下一步是'+s.next);

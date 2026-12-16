@@ -1,12 +1,15 @@
 'use strict';
 const fs=require('node:fs');
 const ws=require('../skills/jiuge/scripts/workspace.cjs');
+const product=require('../skills/jiuge/scripts/product.cjs');
 const readNotice='我没能读全项目记录，暂时没法确认检查结果。原文件先留着。';
 const notReady='这份还不能交。';
 const conversation='跟用户说话用自然的日常说法。先回答用户刚问的事，像跟没学过技术的同事聊天。'+
-  '简单的事一句话就够。遇到问题，说清影响、你接着怎么处理、用户要不要动手。需要用户选时先推荐一种，说明理由。'+
-  '不照搬工具输出，不用行话、缩写和公文腔。用户主动要技术细节时，再用日常例子解释。'+
-  '进度只说新变化。能做的事自己做，没确认的事直接说还不知道。不要让用户反复提醒。';
+  '语音错字按上下文听。别套用示例中的名字或经历。简单的事一句话就够。听不懂就换个例子，一层一层讲。'+
+  '不照搬工具输出，不用行话、缩写、客服腔和公文腔。用正式叫法，难词当场打比方。逐句核对事实、数字出处、前后说法和能否听懂。估算要明说，不清楚就直说。不附和，意见不同时说理由。'+
+  '遇到问题，说清影响、你接着怎么处理、用户要不要动手。能查的自己查。需要拍板时先给建议和理由，只问眼前一件事，别把技术选择推给用户。'+
+  '先核对当前项目档案和本人的偏好。新产品先提建议，确认方向后再看预览，界面和吉祥物分开选，默认各五版，用户指定数量就照办。'+
+  '预览、选定、同意制作、用户试用、允许发布分开确认。未同意制作就停下。';
 
 // A Stop response never certifies completion. Only these exact, unformatted
 // final lines can request a block. Free-form text can only suggest a check.
@@ -118,7 +121,7 @@ function progressOnly(s,prev,next) {
 
 const negativeResult=new RegExp('(?:并非|不是|没有|未|没|不)(?:每|说|确认|能|可|具备|达到|算|都|全|已经|正式|顺利|完全|所有|通过|交付|上线|验收|'+finished.source+')');
 
-function likelyResult(raw) {
+function likelyResult(raw,deliveryOnly=false) {
   const s=raw.replace(/(?<!\d)(?:0|零)(?:个|项|条)?(?:未通过|没通过|未执行|未完成)/g,'');
   if(/还没|尚未|还差|差一?点|无法|不代表|没法|有没有|是否|能否|是不是|以为|不确定|别说|不要说|没有把|明天可以/.test(s)) return false;
   if(/(?:没有|未|没|不|并非)(?:达到|达|能|能达到)?\d+(?:\.\d+)?(?:[%％]|\/\d+)/.test(s)) return false;
@@ -143,8 +146,15 @@ function likelyResult(raw) {
   }
   if(/^(?:请|先|需要)?等|(?:通过|完成|做完|完工|结束|[都全]过)了?(?:[以之]?(?:前(?!端|台|言|置|期|面)|后(?!端|台|续))|再|才|就)/.test(s)) return false;
   if(/not(?:done|passed|verified|readyto(?:ship|deliver))/i.test(s)) return false;
+  const delivery=/达到交付标准|theprojectis(?:complete|finished|done)|(?:可以|能够|可以直接|可|已经|已|具备|完成了?)(?:正式|立即|直接|随时)?(?:上线|交付)(?!失败)|交付(?:成功|完毕|完成|了)|已验收|readyto(?:ship|deliver)/i.test(s);
+  if(deliveryOnly) {
+    if(/交付(?:了)?[^，。！？]{0,16}(?:预览|草稿|样稿|设计稿|样例)/.test(s)) return false;
+    if(/(?:完成|做完|做好|交付)(?:了)?(?:第.{1,3}|首轮|本轮|这次|一个|一份|本次|部分)?(?:测试|检查|预览|样例|草稿|设计稿|页面|文档|报告)/.test(s)) return false;
+    return delivery || /(?:完成|做完|做好|搞定)了?(?:整个|本|这个|该)项目(?:了|啦|[。！!]|$)/.test(s) ||
+      /项目(?:现已|已经|已|都|全部|整体|顺利|基本|正式|彻底|终于|如期){0,5}(?:完成|完工|做完|做好|搞定|结束|收尾)/.test(s);
+  }
   if(/(?:测试|检查|验证|验收|用例|构建|安装|联调|结果|[都全]部?|已|均|项|个|例|[%％])[^，。]{0,12}通过(?:了|率|[。！!:(（：\d]|$)/.test(s)) return true;
-  return finished.test(s) || /达到交付标准|theprojectis(?:complete|finished|done)|(?:差不多|应该|可能|大概|似乎|好像)好了|(?:可以|能够|可以直接|可|已经|已|具备|完成了?)(?:正式|立即|直接|随时)?(?:上线|交付)(?!失败)|交付(?:成功|完毕|完成|了)|已验收|[都全]过了|alltestspass|readyto(?:ship|deliver)/i.test(s);
+  return delivery || finished.test(s) || /(?:差不多|应该|可能|大概|似乎|好像)好了|[都全]过了|alltestspass/i.test(s);
 }
 
 // “只有” can limit a count in a factual report. Keep it in the prose
@@ -155,7 +165,7 @@ function prerequisite(s) {
     /^(?:在.+(?:之前|之后)|(?:请|先|需要|还需|仍需)?(?:等待|等到|等|待(?!办)))/.test(s);
 }
 
-function needsNotice(lines) {
+function needsNotice(lines,deliveryOnly) {
   let notice=false;
   for(const line of lines) {
     const parts=measurements(line.replace(/[^\S\n]+/g,'').trim()).replace(/(?<![。！!.])[。！!.]+$/,'')
@@ -184,7 +194,7 @@ function needsNotice(lines) {
       // In a choice or confirmation ("还是继续？", "行吗？") it isn't a directive.
       const followUp=/^(?:还有|接下来|下一步|然后|之后|另外|你还|您还|后续|明天|什么时候|怎么|如何|谁来)/.test(next);
       if((!confirmation || (followUp && !prev)) && pauseWork(s)) return false;
-      if(!pending && !notice && likelyResult(s) && !progressOnly(s,prev,next)) notice=true;
+      if(!pending && !notice && likelyResult(s,deliveryOnly) && !progressOnly(s,prev,next)) notice=true;
     }
   }
   return notice;
@@ -479,7 +489,7 @@ function maskInline(text) {
   return clean.join('');
 }
 
-function noticeFor(prose) {
+function noticeFor(prose,deliveryOnly=false) {
   const lines=maskInline(prose)
     .replace(/^ {0,3}#{1,6}[ \t]+/gm,'')
     .replace(/^(?: {0,3}(?:[-*+]|\d+[.)、])[ \t]+)+/gm,'')
@@ -488,7 +498,7 @@ function noticeFor(prose) {
     .replace(/([,，:：;；])\n+/g,'$1')
     .split(/(?<=[。！？!?])(?![。！？!?])|(?<=\.)(?![\d。！？!?])|\n{2,}/);
 
-  return needsNotice(lines);
+  return needsNotice(lines,deliveryOnly);
 }
 
 // Only project data are read here. No commands or messages from the repository are executed.
@@ -537,6 +547,7 @@ function inspectProject(root,input,{prose,formal}) {
   const t=s.task;
   if(input.hook_event_name==='SessionStart') {
     const summary={name:s.name,paused:s.paused,next:s.next,goal:s.goal,git:ws.gitInfo(root),updated:s.updated,
+      step:product.step(s),
       task:t && {title:t.title,accept:t.accept,scope:t.scope,closedAt:t.finished,checks:t.checks},
       last:s.history.slice(-2).map(e=>({kind:e.kind,done:e.done,issue:e.issue})),
       decision:s.history.findLast(e=>e.decision)?.decision};
@@ -547,10 +558,30 @@ function inspectProject(root,input,{prose,formal}) {
     const additionalContext=context+fitSummary(summary,3700-context.length);
     return {hookSpecificOutput:{hookEventName:'SessionStart',additionalContext}};
   }
-  if(!t || s.paused) return {};
+  if(s.paused) {
+    if(formal && s.product) return {decision:'block',reason:notReady+'项目已暂停，等用户说继续再核对。'};
+    if(s.product && noticeFor(prose,true)) return {systemMessage:'项目已暂停，暂时不能确认交付。'};
+    return {};
+  }
+  if(s.product && (!t || !s.product.build || s.product.taskId!==t.id || s.product.feedback?.result==='changes')) {
+    if(formal) return {decision:'block',reason:notReady+product.step(s)+'。'};
+    if(noticeFor(prose,true)) return {systemMessage:notReady+product.step(s)+'。'};
+    return {};
+  }
+  if(!t) return {};
   if(!formal && !noticeFor(prose)) return {};
   const verdict=ws.gate(root,s);
-  if(verdict.ok) return {};
+  if(verdict.ok) {
+    if(!formal && s.product && noticeFor(prose,true) &&
+        !product.tried(s,ws.proof(root)))
+      return {systemMessage:t.finished?'这版还没有用户试用后确认的记录。':'任务还没收尾，也没有用户试用确认。'};
+    if(formal && s.product) {
+      if(!t.finished) return {decision:'block',reason:notReady+'检查通过了，请先核对任务并保存收尾记录。'};
+      if(!product.tried(s,ws.proof(root)))
+        return {decision:'block',reason:notReady+'这版还要请用户亲手试过并确认。'};
+    }
+    return {};
+  }
   if(!formal) return {systemMessage:'这份还得再查一下，现在还不能确定能不能用。'};
   const reason=verdict.pending ? '还有 '+verdict.pending+' 项没检查完或没通过' : verdict.reason;
   return {decision:'block',reason:notReady+reason+'。'};

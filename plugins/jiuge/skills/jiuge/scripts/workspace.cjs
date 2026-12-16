@@ -36,12 +36,15 @@ function read(file) {
   catch { throw Error('项目记录无法读取，请保留原文件并从历史恢复 ' + path.basename(file)); }
 }
 function atomic(file,data) {
-  const tmp = file + '.' + randomUUID() + '.tmp';
   const body = JSON.stringify(data,null,2) + '\n';
   if (Buffer.byteLength(body)>1024*1024) throw Error('记录超过 1 MB，请先归档历史');
+  atomicText(file,body);
+}
+function atomicText(file,body,commit=fs.renameSync) {
+  const tmp = file + '.' + randomUUID() + '.tmp';
   fs.writeFileSync(tmp,body,{flag:'wx',mode:0o600});
-  try { fs.renameSync(tmp,file); }
-  finally { if (exists(tmp)) fs.unlinkSync(tmp); }
+  try { commit(tmp,file); }
+  finally { try { if (exists(tmp)) fs.unlinkSync(tmp); } catch { /* A committed write must not be rolled back over temp cleanup. */ } }
 }
 function state(root) {
   checkDir(dir(root));
@@ -58,7 +61,7 @@ function state(root) {
   }
   return s;
 }
-function init(root,name,goal,next) {
+function init(root,name,goal,next,product=false) {
   if (exists(dir(root))) throw Error('已存在 .jiuge，拒绝覆盖。请用 status 查看。');
   const parent = findRoot(root);
   if (parent) throw Error('上级已有九哥项目，请切到独立工作区');
@@ -66,7 +69,9 @@ function init(root,name,goal,next) {
   const seed = {version:1,name,goal,next,updated:now,task:null,history:[]};
   fs.mkdirSync(dir(root));
   fs.writeFileSync(path.join(dir(root),'.gitignore'),'/local/\n/*.tmp\n',{flag:'wx'});
+  if(product) seed.product={};
   atomic(stateFile(root),seed);
+  if(product) lock(root,()=>require('./product.cjs').persist(root,state(root)));
 }
 function lock(root,fn) {
   checkDir(dir(root));
@@ -335,11 +340,21 @@ function proof(root) {
   const result=read(proofFile(root));
   return result?.checkout===checkoutId(root) ? result : null;
 }
+// Exclude task progress and trial feedback, which only exist after approval.
+function productBinding({plan,impact,direction,ui,ip,build}) {
+  return sha(JSON.stringify({plan,impact,direction,ui,ip,build}));
+}
+function nearLimit(s) {
+  // Reserve room within the existing 1 MiB cap for withdrawal, pause and
+  // disabling release, including repeated UTF-8 notes in both state and history.
+  return Buffer.byteLength(JSON.stringify(s,null,2))+1>1024*1024-32*1024;
+}
 function binding(task) {
-  const {id,title,accept,checks,scope,outside,outsideVersion,commands}=task;
-  return sha(JSON.stringify({id,title,accept,checks,scope,outside,outsideVersion,commands,evidence:2}));
+  const {id,title,accept,checks,scope,outside,outsideVersion,commands,productDigest}=task;
+  return sha(JSON.stringify({id,title,accept,checks,scope,outside,outsideVersion,commands,productDigest,evidence:2}));
 }
 function approvedResult(t,c,r) {
+  if(t.productDigest && r.productDigest!==t.productDigest) return false;
   if(r.name!==c || r.status!=='pass' || r.exit!==0 || r.incomplete) return false;
   const expected=t.commands?.find(x=>x.check===c)?.hash;
   if(expected && r.commandHash!==expected) return false;
@@ -352,6 +367,15 @@ function gate(root,s=state(root),snap=null) {
   if(s.paused) return {ok:false,reason:'项目已暂停，等你说继续再动手'};
   const t = s.task;
   if(!t) return {ok:false,reason:'尚未建立任务，得先说好这次要做什么、怎样才算做好'};
+  if(s.product ? t.productDigest!==productBinding(s.product) : t.productDigest!==undefined)
+    return {ok:false,reason:'产品方案或选择变了，请重新确认制作内容和任务'};
+  if(s.product && nearLimit(s)) return {ok:false,reason:'项目记录快满了，请先核对并归档历史'};
+  if(s.product && (!s.product.build || s.product.taskId!==t.id || s.product.feedback?.result==='changes'))
+    return {ok:false,reason:'方案或反馈有变化，之前的检查不能代替新任务'};
+  if(s.product) {
+    try { require('./product.cjs').checkPreviews(root,s.product); }
+    catch { return {ok:false,reason:'预览有变化或无法核对，请先核实用户选定的版本'}; }
+  }
   const p = proof(root);
   if(!p || p.task!==t.id) return {ok:false,reason:'这台电脑上还没有这次的检查结果'};
   if(p.binding!==binding(t)) return {ok:false,reason:'这次要做的事或检查要求变了，得重新检查'};
@@ -362,9 +386,21 @@ function gate(root,s=state(root),snap=null) {
   if(!sameLocalFiles(cur,p)) return {ok:false,reason:'文件有变化，得重新查一遍'};
   const missing=t.checks.filter(c=>!p.results.some(r=>approvedResult(t,c,r)));
   if(missing.length) return {ok:false,pending:missing.length,reason:'这些检查还没做完或没通过 '+missing.join('、')};
+  // Product feedback, formal sign-off and release must all refer to the
+  // same finished task. Running the checks again cannot rewrite its terms.
+  if(s.product && t.finished) {
+    const finish=s.history.findLast(e=>e.kind==='finish' && e.task===t.id);
+    if(!finish || finish.at!==t.finished || finish.binding!==p.binding || finish.digestVersion!==2)
+      return {ok:false,reason:'要求和结项时的条件不一致，请按新任务重新检查'};
+    // The portable digest includes Git's execution flags. Local execution
+    // modes may differ across platforms. Acceptance still needs current modes.
+    const otherPlatform=finish.platform && finish.platform!==process.platform;
+    if(finish.digest!==p.digest || (!otherPlatform && finish.localModes!==p.localModes))
+      return {ok:false,reason:'文件和结项时不同，请按新任务检查后再请用户试用'};
+  }
   return {ok:true,reason:'说好的检查都通过了，用起来是否合适还要看你的实际体验'};
 }
 
 module.exports = {findRoot,init,lock,state,gitInfo,attributes,ignored,decodePaths,gitEnvironment,normalizeScope,matchesPath,snapshot,proof,gate,sha,binding,checkPrivateIndex,
-  indexModes,diskNames,hasRepository,sameLocalFiles,writeState:(root,data)=>atomic(stateFile(root),data),
+  productBinding,nearLimit,indexModes,diskNames,isRepository,hasRepository,sameLocalFiles,atomic,atomicText,checkDir,read,writeState:(root,data)=>atomic(stateFile(root),data),
   writeProof:(root,data)=>{checkPrivateIndex(root);atomic(proofFile(root),{...data,checkout:checkoutId(root)});}};

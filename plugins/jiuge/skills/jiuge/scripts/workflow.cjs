@@ -4,6 +4,7 @@ const path=require('node:path');
 const {createHash,randomUUID}=require('node:crypto');
 const {spawnSync}=require('node:child_process');
 const ws=require('./workspace.cjs');
+const product=require('./product.cjs');
 
 // Only explicit start/check/sync can contact a remote. The host verifies
 // visibility, authorizations and project-specific publishing requirements.
@@ -52,7 +53,15 @@ function gateInfo(root,state) {
 function start(root,state,remote) {
   const info={root,connected:Boolean(state),git:ws.gitInfo(root),remote:null};
   if(state) Object.assign(info,{name:state.name,goal:state.goal,task:state.task,paused:state.paused,
+    product:state.product,step:product.step(state),
     next:state.next,history:state.history.slice(-6),gate:gateInfo(root,state),releaseEnabled:state.releaseEnabled===true});
+  if(state?.product) {
+    try {
+      if(!product.checkArchive(root,state,true)) info.archiveWarning='项目档案缺失或与进度不一致，请先核对手写原稿。';
+    } catch { info.archiveWarning='项目档案暂时读不了，请先保留原稿。'; }
+    try { product.checkPreviews(root,state.product,['ui','ip'].filter(key=>state.product[key])); }
+    catch { info.previewWarning='预览有变化或缺失，之前的确认不能用于当前版本。请先核对。'; }
+  }
   if(!repoRoot(root)) {
     if(remote) throw Error('请在 Git 仓库根目录核对远端');
     return info;
@@ -151,9 +160,45 @@ function checkLocalProtection(root,inGit) {
   if(local?.[0]!==prefix+name || !local[2] || local[2].startsWith('!'))
     throw Error('请先核对 .jiuge/.gitignore 对本机 local 目录的保护');
 }
-function buildPlan(root,exclude) {
+function protectLocal(root) {
+  const inGit=git(root,['rev-parse','--is-inside-work-tree'],{optional:true})==='true';
+  if(!inGit && ws.hasRepository(root)) throw Error('Git 状态没查清楚，暂时不能使用本机偏好。');
+  checkLocalProtection(root,inGit);
+}
+function buildPlan(root,exclude,draft) {
   const checkName=ws.diskNames(root);
   const records=['.jiuge/state.json','.jiuge/.gitignore'];
+  const state=ws.state(root);
+  const previews=new Map(),rawPreviews=new Map();
+  const pendingPreviews=[];
+  let archivePending=false;
+  function previewProblem(reason) {
+    if(!draft && !state.paused && (!state.task || state.task.finished))
+      throw Error(reason+'。若要保留未定稿的现场，用 --draft yes 重新核对交接清单。');
+    pendingPreviews.push(reason+'。只保存进度，当前预览需要重新核对，不能沿用旧确认。');
+  }
+  if(state.product) {
+    if(product.checkArchive(root,state,draft)) records.push(product.file);
+    else if(draft) archivePending=true;
+    else throw Error('缺项目档案，请先用 archive 补齐');
+    // Selection and build checks use the complete sets, including alternatives.
+    // Match only files already in the handoff. Never force-add ignored files.
+    for(const group of [state.product.ui,state.product.ip]) {
+      if(!group) continue;
+      const choices=group.options.map((name,i)=>({name,digest:group.digests[i]}));
+      for(const {name,digest,raw} of [...choices,...group.assets]) {
+        if(!digest) {
+          try { product.previewEntry(root,name,true); }
+          catch { previewProblem('预览名称已有同名文件或无法核实 '+name); }
+          continue;
+        }
+        if((previews.has(name) && previews.get(name)!==digest) || (raw && rawPreviews.has(name) && rawPreviews.get(name)!==raw))
+          previewProblem('预览有不同版本，请先核对 '+name);
+        previews.set(name,digest);
+        if(raw) rawPreviews.set(name,raw);
+      }
+    }
+  }
   // Exclusion can acknowledge tracked dependencies even when they are
   // outside the verification scope. Required project records stay mandatory.
   const skip=ws.normalizeScope(exclude,p=>p==='.jiuge' || records.includes(p) || p.split('/').includes('.git'));
@@ -216,27 +261,37 @@ function buildPlan(root,exclude) {
   function collect(name,data,mode,executable=false) {
     if(!data || modes.get(name)==='120000' || /[\r\n"\\]/.test(name))
       throw Error('交接不支持链接或特殊文件名，请核实 '+name);
+    if(previews.has(name)) {
+      if(product.previewDigest(name,data)!==previews.get(name) || (rawPreviews.has(name) && ws.sha(data)!==rawPreviews.get(name)))
+        previewProblem('预览已变化，请核对当时展示的版本 '+name);
+      previews.delete(name);
+    }
     const oid=createHash(algorithm).update('blob '+data.length+'\0').update(data).digest('hex');
     if(data.includes(10) && !data.includes(0))
       lineEndings.set(name,{lf:/(^|[^\r])\n/.test(data.toString('latin1')),crlf:data.includes('\r\n')});
     entries.push({name,oid,mode:executable?'100755':'100644'});
   }
   ws.snapshot(root,[],collect,omit);
+  if(previews.size) previewProblem('交接清单缺少预览，请核对文件是否还在或被排除了。'+[...previews.keys()].join('、'));
   for(const name of records) {
     checkName(name);
     const file=path.join(root,name);
     const item=fs.lstatSync(file,{throwIfNoEntry:false});
-    if(!item?.isFile() || item.size>1024*1024) throw Error('请核对项目记录文件 '+name);
+    if(!item?.isFile() || item.size>(name===product.file ? 4 : 1)*1024*1024) throw Error('请核对项目记录文件 '+name);
     if(name.endsWith('.gitignore')) checkLocalProtection(root,true);
     collect(name,fs.readFileSync(file),0);
   }
   const names=entries.map(e=>e.name);
-  const warnings=checkAttributes(root,names,lineEndings).concat(checkoutWarnings(names));
+  const warnings=checkAttributes(root,names,lineEndings).concat(checkoutWarnings(names),pendingPreviews);
+  if(archivePending) {
+    excluded.push(product.file);
+    warnings.push('项目档案缺失、无法读取或与进度不一致。原稿留在原处，本次只交接已核对的进度，不能当作验收通过。');
+  }
   for(const name of modules) warnings.push('已排除子模块 '+name+'，请单独核对并交接');
   // Snapshot skips these directories before calling omit(). Reconcile
   // tracked paths against the index without opening ignored files.
   for(const name of modes.keys()) {
-    if(!ws.ignored(name) || records.includes(name) || modules.has(name)) continue;
+    if(!ws.ignored(name) || records.includes(name) || modules.has(name) || (archivePending && name===product.file)) continue;
     const item=checkName(name,excludeRepository);
     if(item===null) continue;
     if(!item || item.isDirectory()) {
@@ -250,7 +305,7 @@ function buildPlan(root,exclude) {
   for(const name of nested) warnings.push('已排除独立仓库 '+name+'，请单独核对并交接');
   const missing=skip.filter(p=>!excluded.some(name=>name===p || name.startsWith(p+'/')));
   if(missing.length) throw Error('排除项未匹配，请核对路径和大小写 '+missing.join('、'));
-  return {entries,excluded,warnings,digest:ws.sha(JSON.stringify([entries,excluded,warnings]))};
+  return {entries,excluded,warnings,previewPending:pendingPreviews.length>0,digest:ws.sha(JSON.stringify([entries,excluded,warnings]))};
 }
 
 function checkWriteHooks(root,events) {
@@ -330,16 +385,19 @@ function handoff(root,get) {
   if(!repoRoot(root)) throw Error('交接分支需要独立 Git 仓库，现有项目文件和记忆已保留');
   const check=get('check',''), remote=get('remote',''), confirm=get('confirm',''), exclude=get('exclude','');
   const branch=get('sync',''), url=get('private','');
+  const draft=get('draft','');
+  if(draft && draft!=='yes') throw Error('交接未定稿预览请使用 --draft yes');
   if(check || remote) {
-    if(!check || !remote || confirm || exclude || branch || url)
+    if(!check || !remote || confirm || exclude || branch || url || draft)
       throw Error('请仅提供 --check 交接分支和 --remote 仓库地址');
     return checkRemote(root,remote,check,localCommit(root,check));
   }
   if((branch || url) && (!branch || !confirm)) throw Error('同步私库需指定 --sync 分支和 --confirm 清单摘要');
   const s=ws.state(root);
-  const plan=buildPlan(root,exclude);
+  const plan=buildPlan(root,exclude,draft==='yes');
   // Rechecking a full proof would reopen the files just excluded.
-  const gate=plan.excluded.length ? {ok:false,reason:'交接有排除项，未核实完整工作区的凭据。请单独运行 gate 核对。'} : gateInfo(root,s);
+  const gate=plan.previewPending ? {ok:false,reason:'预览还要重新核对，这份交接只保存进度。'} :
+    plan.excluded.length ? {ok:false,reason:'交接有排除项，未核实完整工作区的凭据。请单独运行 gate 核对。'} : gateInfo(root,s);
   const summary={digest:plan.digest,files:plan.entries.map(e=>e.name),excluded:plan.excluded,warnings:plan.warnings,gate};
   if(!confirm) return summary;
   if(plan.digest!==confirm) throw Error('交接清单、文件或项目记忆有变化，请重新核对');
@@ -369,6 +427,7 @@ function release(root,names) {
   });
   const gate=ws.gate(root,s,snapshot);
   if(!gate.ok) throw Error(gate.reason);
+  if(s.product && !product.tried(s,ws.proof(root))) throw Error('这版还没有用户试用后确认的记录。');
   const legacy=finish.digestVersion===undefined && s.task.outsideVersion===undefined;
   if(!legacy && finish.digestVersion!==2) throw Error('无法识别结项版本，请核实原验收记录');
   // Old records only kept the title, check list and binding events.
@@ -402,4 +461,4 @@ function release(root,names) {
   return result;
 }
 
-module.exports={start,handoff,release,checkoutWarnings};
+module.exports={start,handoff,release,checkoutWarnings,protectLocal};

@@ -2,5 +2,5 @@ interface:
   display_name: "Giuge"
   icon_small: "./assets/giuge.png"
   icon_large: "./assets/giuge.png"
-  short_description: "记住上次做到哪，换台电脑也能接着做"
-  default_prompt: "请用 $jiuge 开工。用平时聊天的说法告诉我，上次做到哪了，接下来做什么？"
+  short_description: "帮你理清需求，先看方案再制作"
+  default_prompt: "请用 $jiuge 帮我理清想法，先推荐方案，等我确认后再做。"

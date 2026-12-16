@@ -1,7 +1,7 @@
 {
   "name": "jiuge",
-  "version": "0.2.0",
-  "description": "Giuge 帮你记住上次做到哪，换个聊天也能接着做。遇到问题，用平常的话告诉你怎么办。",
+  "version": "0.3.0",
+  "description": "Giuge 是你的 AI 项目管家。帮你理清想法、比较方案、记住决定，一步步做到能亲手试。",
   "author": {
     "name": "hbycwzm001"
   },

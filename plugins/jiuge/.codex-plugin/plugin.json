@@ -1,18 +1,18 @@
 {
   "name": "jiuge",
-  "version": "0.2.0",
-  "description": "Giuge 帮你记住上次做到哪，换个聊天也能接着做。遇到问题，用平常的话告诉你怎么办。",
+  "version": "0.3.0",
+  "description": "Giuge 是你的 AI 项目管家。帮你理清想法、比较方案、记住决定，一步步做到能亲手试。",
   "skills": "./skills/",
   "hooks": "./hooks/hooks.json",
   "interface": {
     "displayName": "Giuge",
-    "shortDescription": "记住项目进度，换个聊天接着做",
-    "longDescription": "说“开工”，Giuge 帮你找上次做到哪了。说“交接”，把没做完的事也记下来。换台电脑能不能接着做，它会查清楚再告诉你。保存记录需要助手能读写项目文件并运行 Node.js。",
+    "shortDescription": "先理清需求，看过方案再动手",
+    "longDescription": "从一个想法开始，先帮你想清楚给谁用、怎么用、可能漏了什么。看过界面和角色预览，选好再做。用“开工”找回进度，用“交接”记下决定。保存项目档案需要能读写项目文件并运行 Node.js。",
     "category": "Productivity",
     "defaultPrompt": [
-      "Giuge，开工。上次做到哪了？",
-      "帮我看看，换台电脑能接着做吗？",
-      "这份能用了吗？还有什么没试过？"
+      "我想做个小程序，先帮我梳理需求。",
+      "帮我比较两种方案，先别做。",
+      "开工，上次定了什么？"
     ],
     "developerName": "hbycwzm001",
     "websiteURL": "https://github.com/hbycwzm001/jiuge",
